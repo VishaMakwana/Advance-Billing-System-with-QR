@@ -4,6 +4,8 @@ from . import views
 urlpatterns = [
     path("", views.register, name="home"),
     path("login/", views.custom_login, name="login"),
+    path("login/admin/", views.admin_login, name="admin_login"),
+    path("login/distributor/", views.distributor_login, name="distributor_login"),
     path(
         "password-reset/",
         views.password_reset_request,
@@ -21,6 +23,9 @@ urlpatterns = [
     path("customer-dashboard/", views.customer_dashboard, name="customer_dashboard"),
     path("distributor-dashboard/", views.distributor_dashboard, name="distributor_dashboard"),
     path("distributor-profile/", views.distributor_profile, name="distributor_profile"),
+    path("customers/", views.customer_list, name="customers"),
+    path("customers/<int:customer_id>/edit/", views.customer_edit, name="customer_edit"),
+    path("customers/<int:customer_id>/delete/", views.customer_delete, name="customer_delete"),
     path("customers/new/", views.customer_create, name="customer_create"),
     path("invoices/", views.invoice_list, name="invoices"),
     path("invoices/new/", views.invoice_create, name="invoice_create"),

@@ -1,13 +1,14 @@
 import re
-import time
+from datetime import timedelta
 
 from django.core import mail
 from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from .forms import RegisterForm
-from .models import Customer, Invoice, Profile
+from .models import Customer, Invoice, PasswordResetOTP, Profile
 
 
 class RegisterFormTests(TestCase):
@@ -86,6 +87,78 @@ class RegisterFormTests(TestCase):
         self.assertIn("role", form.errors)
 
 
+class RoleLoginTests(TestCase):
+    def setUp(self):
+        self.admin = User.objects.create_user(
+            username="admin-user",
+            password="Admin-S9!ample-Password",
+        )
+        Profile.objects.create(user=self.admin, role="ADMIN")
+        self.distributor = User.objects.create_user(
+            username="distributor-user",
+            password="Distributor-S9!ample-Password",
+        )
+        Profile.objects.create(user=self.distributor, role="DISTRIBUTOR")
+        self.customer = User.objects.create_user(
+            username="customer-user",
+            password="Customer-S9!ample-Password",
+        )
+        Profile.objects.create(user=self.customer, role="CUSTOMER")
+
+    def test_role_login_pages_render_separate_forms_and_copy(self):
+        admin_response = self.client.get(reverse("admin_login"))
+        distributor_response = self.client.get(reverse("distributor_login"))
+        general_response = self.client.get(reverse("login"))
+
+        self.assertContains(admin_response, "Admin sign in")
+        self.assertContains(admin_response, reverse("admin_login"))
+        self.assertContains(admin_response, "/static/accounts/css/login.css")
+        self.assertContains(distributor_response, "Distributor sign in")
+        self.assertContains(distributor_response, reverse("distributor_login"))
+        self.assertContains(distributor_response, "/static/accounts/css/login.css")
+        self.assertContains(general_response, reverse("admin_login"))
+        self.assertContains(general_response, reverse("distributor_login"))
+        self.assertContains(general_response, "/static/accounts/css/login.css")
+
+    def test_admin_route_only_authenticates_admins(self):
+        response = self.client.post(
+            reverse("admin_login"),
+            {"username": self.admin.username, "password": "Admin-S9!ample-Password"},
+        )
+
+        self.assertRedirects(response, reverse("admin_dashboard"))
+        self.client.logout()
+
+        response = self.client.post(
+            reverse("admin_login"),
+            {
+                "username": self.distributor.username,
+                "password": "Distributor-S9!ample-Password",
+            },
+        )
+        self.assertContains(response, "Invalid username or password.")
+        self.assertFalse(response.wsgi_request.user.is_authenticated)
+
+    def test_distributor_route_only_authenticates_distributors(self):
+        response = self.client.post(
+            reverse("distributor_login"),
+            {
+                "username": self.distributor.username,
+                "password": "Distributor-S9!ample-Password",
+            },
+        )
+
+        self.assertRedirects(response, reverse("distributor_dashboard"))
+        self.client.logout()
+
+        response = self.client.post(
+            reverse("distributor_login"),
+            {"username": self.customer.username, "password": "Customer-S9!ample-Password"},
+        )
+        self.assertContains(response, "Invalid username or password.")
+        self.assertFalse(response.wsgi_request.user.is_authenticated)
+
+
 class PasswordResetTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(
@@ -121,11 +194,15 @@ class PasswordResetTests(TestCase):
         self.assertIn("Your Billwise password reset code", mail.outbox[0].subject)
 
         code = re.search(r"code is (\d{6})", mail.outbox[0].body).group(1)
+        challenge = PasswordResetOTP.objects.get(email=self.user.email)
+        self.assertNotEqual(challenge.otp_digest, code)
+
         response = self.client.post(
             reverse("password_reset_verify"),
             {"otp": code},
             follow=True,
         )
+        self.assertFalse(PasswordResetOTP.objects.filter(pk=challenge.pk).exists())
         self.assertContains(response, "Create a new password")
         self.assertContains(response, "New password")
         self.assertContains(response, "Confirm new password")
@@ -149,9 +226,13 @@ class PasswordResetTests(TestCase):
         self.assertContains(response, "6-digit code")
         self.assertContains(response, "If an account exists for that email")
         self.assertEqual(len(mail.outbox), 0)
+        challenge = PasswordResetOTP.objects.get(email="unknown@example.com")
+        self.assertEqual(challenge.otp_digest, "")
+        self.assertIsNone(challenge.user)
 
     def test_invalid_otp_is_limited_and_expires(self):
         self.request_code()
+        challenge = PasswordResetOTP.objects.get(email=self.user.email)
         for _ in range(5):
             response = self.client.post(
                 reverse("password_reset_verify"),
@@ -161,28 +242,46 @@ class PasswordResetTests(TestCase):
 
         self.assertContains(response, "Too many incorrect attempts")
         self.assertNotIn("password_reset_otp", self.client.session)
+        self.assertFalse(PasswordResetOTP.objects.filter(pk=challenge.pk).exists())
         self.user.refresh_from_db()
         self.assertTrue(self.user.check_password("S9!ample-Long-Password"))
+
+    def test_expired_otp_is_deleted_and_cannot_be_verified(self):
+        self.request_code()
+        challenge = PasswordResetOTP.objects.get(email=self.user.email)
+        challenge.expires_at = timezone.now() - timedelta(seconds=1)
+        challenge.save(update_fields=["expires_at"])
+
+        response = self.client.post(
+            reverse("password_reset_verify"),
+            {"otp": "000000"},
+            follow=True,
+        )
+
+        self.assertContains(response, "Your code expired")
+        self.assertFalse(PasswordResetOTP.objects.filter(pk=challenge.pk).exists())
+        self.assertNotIn("password_reset_otp", self.client.session)
 
     def test_resend_obeys_cooldown_and_sends_a_fresh_code(self):
         self.request_code()
         first_code = re.search(r"code is (\d{6})", mail.outbox[0].body).group(1)
+        challenge = PasswordResetOTP.objects.get(email=self.user.email)
 
         response = self.client.post(reverse("password_reset_resend"), follow=True)
         self.assertContains(response, "Please wait")
         self.assertEqual(len(mail.outbox), 1)
 
-        session = self.client.session
-        state = session["password_reset_otp"]
-        state["sent_at"] = time.time() - 61
-        session["password_reset_otp"] = state
-        session.save()
+        challenge.sent_at = timezone.now() - timedelta(seconds=61)
+        challenge.save(update_fields=["sent_at"])
 
         response = self.client.post(reverse("password_reset_resend"), follow=True)
         self.assertContains(response, "Resend code")
         self.assertEqual(len(mail.outbox), 2)
         second_code = re.search(r"code is (\d{6})", mail.outbox[1].body).group(1)
         self.assertNotEqual(first_code, second_code)
+        challenge.refresh_from_db()
+        self.assertEqual(challenge.send_count, 2)
+        self.assertNotEqual(challenge.otp_digest, second_code)
 
     def test_password_confirmation_must_match(self):
         self.request_code()
@@ -400,6 +499,184 @@ class CustomerCreateViewTests(TestCase):
         self.assertIn("email", response.context["form"].errors)
         self.assertContains(response, "Enter a valid email address.")
         self.assertEqual(Customer.objects.count(), 0)
+
+
+class CustomerListViewTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="customer-list-distributor")
+        self.client.force_login(self.user)
+
+    def test_customer_list_shows_only_current_users_and_searches_contact_details(self):
+        matching_customer = Customer.objects.create(
+            user=self.user,
+            name="Northwind Store",
+            email="billing@northwind.example",
+            phone="+1 555 0100",
+            address="42 Market Street",
+        )
+        Customer.objects.create(
+            user=self.user,
+            name="Contoso Supplies",
+            email="sales@contoso.example",
+        )
+        other_user = User.objects.create_user(username="other-customer-list-distributor")
+        Customer.objects.create(
+            user=other_user,
+            name="Private Market Customer",
+            address="42 Market Street",
+        )
+
+        response = self.client.get(reverse("customers"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Northwind Store")
+        self.assertContains(response, "Contoso Supplies")
+        self.assertNotContains(response, "Private Market Customer")
+        self.assertContains(response, "billing@northwind.example")
+
+        response = self.client.get(reverse("customers"), {"q": "MARKET"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(list(response.context["customers"]), [matching_customer])
+        self.assertContains(response, "42 Market Street")
+        self.assertNotContains(response, "Contoso Supplies")
+
+    def test_customer_account_cannot_open_distributor_customer_list(self):
+        customer_user = User.objects.create_user(username="customer-list-customer")
+        Profile.objects.create(user=customer_user, role="CUSTOMER")
+        self.client.force_login(customer_user)
+
+        response = self.client.get(reverse("customers"))
+
+        self.assertRedirects(response, reverse("customer_dashboard"))
+
+
+class CustomerEditViewTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="customer-edit-distributor")
+        self.customer = Customer.objects.create(
+            user=self.user,
+            name="Northwind Store",
+            email="billing@northwind.example",
+            phone="+1 555 0100",
+            address="42 Market Street",
+        )
+        self.url = reverse("customer_edit", args=[self.customer.pk])
+        self.client.force_login(self.user)
+
+    def test_edit_page_prefills_and_updates_customer_details(self):
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Edit customer")
+        self.assertContains(response, "value=\"Northwind Store\"")
+        self.assertContains(response, "value=\"billing@northwind.example\"")
+
+        response = self.client.post(
+            self.url,
+            {
+                "name": "Northwind Market",
+                "email": "accounts@northwind.example",
+                "phone": "+1 555 0199",
+                "address": "18 Harbor Road",
+            },
+            follow=True,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.redirect_chain, [(reverse("customers"), 302)])
+        self.assertContains(response, "Customer updated successfully.")
+        self.customer.refresh_from_db()
+        self.assertEqual(self.customer.name, "Northwind Market")
+        self.assertEqual(self.customer.email, "accounts@northwind.example")
+        self.assertEqual(self.customer.phone, "+1 555 0199")
+        self.assertEqual(self.customer.address, "18 Harbor Road")
+
+    def test_edit_rejects_invalid_email_without_saving_changes(self):
+        response = self.client.post(
+            self.url,
+            {
+                "name": "Changed Name",
+                "email": "not-an-email",
+                "phone": "+1 555 0199",
+                "address": "18 Harbor Road",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("email", response.context["form"].errors)
+        self.customer.refresh_from_db()
+        self.assertEqual(self.customer.name, "Northwind Store")
+        self.assertEqual(self.customer.email, "billing@northwind.example")
+
+    def test_distributor_cannot_view_or_update_another_users_customer(self):
+        other_user = User.objects.create_user(username="different-customer-owner")
+        other_customer = Customer.objects.create(
+            user=other_user,
+            name="Private Customer",
+            email="private@example.com",
+        )
+        url = reverse("customer_edit", args=[other_customer.pk])
+
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 404)
+
+        response = self.client.post(
+            url,
+            {
+                "name": "Changed Name",
+                "email": "changed@example.com",
+                "phone": "",
+                "address": "",
+            },
+        )
+        self.assertEqual(response.status_code, 404)
+        other_customer.refresh_from_db()
+        self.assertEqual(other_customer.name, "Private Customer")
+
+
+class CustomerDeleteViewTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="customer-delete-distributor")
+        self.customer = Customer.objects.create(
+            user=self.user,
+            name="Northwind Store",
+        )
+        self.url = reverse("customer_delete", args=[self.customer.pk])
+        self.client.force_login(self.user)
+
+    def test_customer_list_confirms_before_posting_and_delete_removes_customer(self):
+        response = self.client.get(reverse("customers"))
+
+        self.assertContains(
+            response,
+            "return confirm('Delete this customer? This action cannot be undone.');",
+        )
+        self.assertContains(response, 'name="csrfmiddlewaretoken"')
+
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 405)
+        self.assertTrue(Customer.objects.filter(pk=self.customer.pk).exists())
+
+        response = self.client.post(self.url, follow=True)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.redirect_chain, [(reverse("customers"), 302)])
+        self.assertContains(response, "Customer deleted successfully.")
+        self.assertFalse(Customer.objects.filter(pk=self.customer.pk).exists())
+
+    def test_distributor_cannot_delete_another_users_customer(self):
+        other_user = User.objects.create_user(username="different-delete-owner")
+        other_customer = Customer.objects.create(
+            user=other_user,
+            name="Private Customer",
+        )
+        url = reverse("customer_delete", args=[other_customer.pk])
+
+        response = self.client.post(url)
+
+        self.assertEqual(response.status_code, 404)
+        self.assertTrue(Customer.objects.filter(pk=other_customer.pk).exists())
 
 
 class CustomerDashboardAccessTests(TestCase):
