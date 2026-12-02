@@ -8,6 +8,7 @@ from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.forms import SetPasswordForm
 from django.contrib.auth.models import User
+from django.core.paginator import Paginator
 from django.core.mail import send_mail
 from django.db import transaction
 from django.db.models import Q
@@ -22,9 +23,10 @@ from .forms import (
     PasswordResetOTPForm,
     PasswordResetRequestForm,
     ProfileForm,
+    ProductForm,
     RegisterForm,
 )
-from .models import Customer, Invoice, PasswordResetOTP, Profile
+from .models import Customer, Invoice, PasswordResetOTP, Product, Profile
 
 PASSWORD_RESET_OTP_SESSION_KEY = "password_reset_otp"
 PASSWORD_RESET_USER_SESSION_KEY = "password_reset_user_id"
@@ -503,6 +505,47 @@ def invoice_create(request):
         messages.success(request, f"Invoice #{invoice.pk} created successfully.")
         return redirect("invoices")
     return render(request, "Accounts/invoice_form.html", {"form": form})
+
+
+@login_required
+def product_create(request):
+    if _is_admin(request.user):
+        return redirect("admin_dashboard")
+    if _is_customer(request.user):
+        return redirect("customer_dashboard")
+
+    form = ProductForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        product = form.save(commit=False)
+        product.user = request.user
+        product.save()
+        messages.success(request, "Product added successfully.")
+        return redirect("product_create")
+    return render(request, "Accounts/product_form.html", {"form": form})
+
+
+@login_required
+def product_list(request):
+    if _is_admin(request.user):
+        return redirect("admin_dashboard")
+    if _is_customer(request.user):
+        return redirect("customer_dashboard")
+
+    query = request.GET.get("q", "").strip()
+    products = Product.objects.filter(user=request.user)
+    if query:
+        products = products.filter(
+            Q(name__icontains=query)
+            | Q(category__icontains=query)
+            | Q(sku__icontains=query)
+            | Q(description__icontains=query)
+        )
+    page_obj = Paginator(products, 10).get_page(request.GET.get("page"))
+    return render(
+        request,
+        "Accounts/products.html",
+        {"products": page_obj, "page_obj": page_obj, "query": query},
+    )
 
 
 def _is_admin(user):

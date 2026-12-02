@@ -2,7 +2,7 @@ import uuid
 from decimal import Decimal
 
 from django.contrib.auth.models import User
-from django.core.validators import MinValueValidator
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.utils import timezone
 
@@ -65,6 +65,41 @@ class Invoice(models.Model):
             f"Amount: {self.amount:.2f}\n"
             f"Due date: {due_date}"
         )
+
+
+class Product(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="products")
+    name = models.CharField(max_length=150)
+    category = models.CharField(max_length=100)
+    sku = models.CharField(max_length=64, blank=True)
+    description = models.TextField(blank=True)
+    price = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        validators=[
+            MinValueValidator(
+                Decimal("0.01"),
+                message="Price must be greater than zero.",
+            )
+        ],
+    )
+    stock = models.PositiveIntegerField(default=0)
+    gst_rate = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        validators=[
+            MinValueValidator(Decimal("0.00")),
+            MaxValueValidator(Decimal("100.00")),
+        ],
+    )
+    created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name", "pk"]
+
+    def __str__(self):
+        return self.name
 
 
 class PasswordResetOTP(models.Model):

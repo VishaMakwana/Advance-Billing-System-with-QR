@@ -1,0 +1,5 @@
+body { min-height: 100vh; background: #f4f7fb; color: #172b4d; }
+.admin-card { max-width: 720px; border: 0; border-radius: 22px; box-shadow: 0 24px 70px #19345216; }
+.brand-mark { width: 48px; height: 48px; display: grid; place-items: center; border-radius: 15px; color: #fff; background: #146c5b; font-weight: 800; font-size: 1.2rem; }
+.btn-success { background: #146c5b; border-color: #146c5b; }
+.btn-success:hover { background: #105649; border-color: #105649; }

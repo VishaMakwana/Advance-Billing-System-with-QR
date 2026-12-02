@@ -1,0 +1,71 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Add product | Billwise</title>
+    <link href="{% static 'accounts/css/bootstrap.min.css' %}" rel="stylesheet">
+    <link href="{% static 'accounts/css/forms.css' %}" rel="stylesheet">
+</head>
+<body>
+<main class="container py-4 py-lg-5">
+    <header class="topbar d-flex justify-content-between align-items-center px-3 px-md-4 py-3 mb-4">
+        <a href="{% url 'distributor_dashboard' %}" class="d-flex align-items-center gap-2 text-decoration-none text-dark">
+            <span class="brand-mark">B</span><span class="fw-bold">Billwise</span>
+        </a>
+        <nav class="d-flex gap-2">
+            <a class="btn btn-sm btn-light" href="{% url 'distributor_dashboard' %}">Dashboard</a>
+            <a class="btn btn-sm btn-light" href="{% url 'products' %}">Products</a>
+            <a class="btn btn-sm btn-light" href="{% url 'invoices' %}">Invoices</a>
+            <a class="btn btn-sm btn-light" href="{% url 'customer_create' %}">Customers</a>
+        </nav>
+    </header>
+
+    <div class="row justify-content-center g-4">
+        <div class="col-lg-8">
+            <section class="form-card p-4 p-md-5">
+                <div class="small text-uppercase text-success fw-semibold">Product catalog</div>
+                <h1 class="h2 fw-bold mt-2">Add a product</h1>
+                <p class="text-secondary mb-4">Add an item to your catalog with its selling price, available stock, and GST rate.</p>
+
+                {% for message in messages %}
+                    <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags }}{% endif %}" role="alert">{{ message }}</div>
+                {% endfor %}
+                {% if form.non_field_errors %}<div class="alert alert-danger" role="alert">{{ form.non_field_errors }}</div>{% endif %}
+
+                <form method="post">
+                    {% csrf_token %}
+                    <div class="row g-3">
+                        {% for field in form %}
+                            <div class="{% if field.name == 'description' %}col-12{% else %}col-md-6{% endif %}">
+                                <label class="form-label fw-semibold" for="{{ field.id_for_label }}">{{ field.label }}</label>
+                                {{ field }}
+                                {% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}
+                                {{ field.errors }}
+                            </div>
+                        {% endfor %}
+                        <div class="col-12 d-flex flex-wrap gap-2 mt-4">
+                            <button class="btn btn-success px-4" type="submit">Save product</button>
+                            <a class="btn btn-light px-4" href="{% url 'distributor_dashboard' %}">Cancel</a>
+                        </div>
+                    </div>
+                </form>
+            </section>
+        </div>
+        <aside class="col-lg-4">
+            <section class="form-card p-4">
+                <div class="small text-uppercase text-success fw-semibold">Before you save</div>
+                <h2 class="h5 fw-bold mt-2">Check the details</h2>
+                <ul class="text-secondary small mb-0 ps-3">
+                    <li class="mb-2">Price must be greater than zero.</li>
+                    <li class="mb-2">Stock can be zero, but not negative.</li>
+                    <li>GST is a percentage from 0 to 100.</li>
+                </ul>
+            </section>
+        </aside>
+    </div>
+</main>
+<script src="{% static 'accounts/js/bootstrap.bundle.min.js' %}"></script>
+</body>
+</html>

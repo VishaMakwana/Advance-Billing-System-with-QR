@@ -1,20 +1,12 @@
+{% load static %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{% if is_edit %}Edit customer{% else %}Add customer{% endif %} | Billwise</title>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
-    <style>
-        body { min-height: 100vh; background: #f4f7fb; color: #172b4d; }
-        .topbar, .form-card { background: #fff; border: 1px solid #e8edf2; border-radius: 18px; }
-        .brand-mark { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 12px; color: #fff; background: #146c5b; font-weight: 800; }
-        .form-control { border-color: #dce5ed; border-radius: 10px; }
-        .form-control:focus { border-color: #4aa48e; box-shadow: 0 0 0 .2rem #4aa48e22; }
-        .btn-success { background: #146c5b; border-color: #146c5b; }
-        .btn-success:hover { background: #105649; border-color: #105649; }
-        .errorlist { color: #b42318; font-size: .85rem; list-style: none; margin: .35rem 0 0; padding: 0; }
-    </style>
+    <link href="{% static 'accounts/css/bootstrap.min.css' %}" rel="stylesheet">
+    <link href="{% static 'accounts/css/forms.css' %}" rel="stylesheet">
 </head>
 <body>
 <main class="container py-4 py-lg-5">
@@ -62,5 +54,6 @@
         </div>
     </div>
 </main>
+<script src="{% static 'accounts/js/bootstrap.bundle.min.js' %}"></script>
 </body>
 </html>

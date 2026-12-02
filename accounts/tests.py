@@ -1,5 +1,6 @@
 import re
 from datetime import timedelta
+from decimal import Decimal
 
 from django.core import mail
 from django.contrib.auth.models import User
@@ -8,7 +9,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from .forms import RegisterForm
-from .models import Customer, Invoice, PasswordResetOTP, Profile
+from .models import Customer, Invoice, PasswordResetOTP, Product, Profile
 
 
 class RegisterFormTests(TestCase):
@@ -379,6 +380,7 @@ class DistributorAndInvoiceTests(TestCase):
         self.assertContains(response, "Invoices created")
         self.assertContains(response, "Northwind Store")
         self.assertContains(response, "Create invoice")
+        self.assertContains(response, "Add product")
         self.assertContains(response, "My profile")
 
     def test_invoice_is_saved_for_current_distributor_and_has_qr_payload(self):
@@ -457,6 +459,32 @@ class CustomerModelTests(TestCase):
         self.assertEqual(saved_customer.address, "42 Market Street")
 
 
+class ProductModelTests(TestCase):
+    def test_product_inventory_and_gst_are_saved_for_its_distributor(self):
+        distributor = User.objects.create_user(username="product-owner")
+
+        product = Product.objects.create(
+            user=distributor,
+            name="Organic Green Tea",
+            category="Beverages",
+            sku="TEA-001",
+            description="Loose-leaf green tea",
+            price="12.50",
+            stock=24,
+            gst_rate="5.00",
+        )
+
+        saved_product = Product.objects.get(pk=product.pk)
+        self.assertEqual(saved_product.user, distributor)
+        self.assertEqual(saved_product.name, "Organic Green Tea")
+        self.assertEqual(saved_product.category, "Beverages")
+        self.assertEqual(saved_product.sku, "TEA-001")
+        self.assertEqual(saved_product.description, "Loose-leaf green tea")
+        self.assertEqual(saved_product.price, Decimal("12.50"))
+        self.assertEqual(saved_product.stock, 24)
+        self.assertEqual(saved_product.gst_rate, Decimal("5.00"))
+
+
 class CustomerCreateViewTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="customer-distributor")
@@ -499,6 +527,128 @@ class CustomerCreateViewTests(TestCase):
         self.assertIn("email", response.context["form"].errors)
         self.assertContains(response, "Enter a valid email address.")
         self.assertEqual(Customer.objects.count(), 0)
+
+
+class ProductCreateViewTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="product-distributor")
+        self.client.force_login(self.user)
+
+    def product_data(self, **overrides):
+        data = {
+            "name": "Organic Green Tea",
+            "category": "Beverages",
+            "sku": "TEA-001",
+            "description": "Loose-leaf green tea",
+            "price": "12.50",
+            "stock": "24",
+            "gst_rate": "5.00",
+        }
+        data.update(overrides)
+        return data
+
+    def test_product_form_saves_product_for_current_distributor(self):
+        response = self.client.post(reverse("product_create"), self.product_data())
+
+        self.assertRedirects(response, reverse("product_create"))
+        product = Product.objects.get(name="Organic Green Tea")
+        self.assertEqual(product.user, self.user)
+        self.assertEqual(product.price, Decimal("12.50"))
+        self.assertEqual(product.stock, 24)
+        self.assertEqual(product.gst_rate, Decimal("5.00"))
+
+    def test_product_form_rejects_nonpositive_price_and_negative_stock(self):
+        response = self.client.post(
+            reverse("product_create"),
+            self.product_data(price="0", stock="-1"),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Price must be greater than zero.")
+        self.assertIn("price", response.context["form"].errors)
+        self.assertIn("stock", response.context["form"].errors)
+        self.assertEqual(Product.objects.count(), 0)
+
+    def test_customer_cannot_open_product_form(self):
+        customer = User.objects.create_user(username="product-customer")
+        Profile.objects.create(user=customer, role="CUSTOMER")
+        self.client.force_login(customer)
+
+        response = self.client.get(reverse("product_create"))
+
+        self.assertRedirects(response, reverse("customer_dashboard"))
+
+
+class ProductListViewTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="product-list-distributor")
+        self.client.force_login(self.user)
+
+    def test_product_list_searches_across_fields_and_only_shows_current_users_products(self):
+        matching_product = Product.objects.create(
+            user=self.user,
+            name="Green Blend",
+            category="Beverages",
+            sku="TEA-001",
+            description="Loose-leaf herbal drink",
+            price="9.50",
+            stock=8,
+            gst_rate="5.00",
+        )
+        Product.objects.create(
+            user=self.user,
+            name="Rice",
+            category="Grains",
+            price="4.25",
+            stock=20,
+            gst_rate="0.00",
+        )
+        other_user = User.objects.create_user(username="other-product-owner")
+        Product.objects.create(
+            user=other_user,
+            name="Other Tea",
+            category="Beverages",
+            sku="TEA-OTHER",
+            price="8.00",
+            stock=2,
+            gst_rate="5.00",
+        )
+
+        for query in ("green", "beverages", "TEA-001", "loose-leaf"):
+            with self.subTest(query=query):
+                response = self.client.get(reverse("products"), {"q": query})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(list(response.context["products"]), [matching_product])
+                self.assertContains(response, "Products")
+                self.assertNotContains(response, "Other Tea")
+
+    def test_product_list_paginates_and_keeps_search_query_in_navigation(self):
+        for index in range(11):
+            Product.objects.create(
+                user=self.user,
+                name=f"Tea Product {index:02}",
+                category="Beverages",
+                price="1.00",
+                stock=index,
+                gst_rate="5.00",
+            )
+
+        response = self.client.get(reverse("products"), {"q": "tea", "page": "2"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["page_obj"].number, 2)
+        self.assertEqual(response.context["page_obj"].paginator.count, 11)
+        self.assertEqual(len(response.context["products"]), 1)
+        self.assertContains(response, "?q=tea&amp;page=1")
+
+    def test_customer_cannot_open_product_list(self):
+        customer = User.objects.create_user(username="product-list-customer")
+        Profile.objects.create(user=customer, role="CUSTOMER")
+        self.client.force_login(customer)
+
+        response = self.client.get(reverse("products"))
+
+        self.assertRedirects(response, reverse("customer_dashboard"))
 
 
 class CustomerListViewTests(TestCase):

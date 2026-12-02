@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Customer, Invoice, Profile
+from .models import Customer, Invoice, Product, Profile
 
 
 @admin.register(Profile)
@@ -23,3 +23,10 @@ class InvoiceAdmin(admin.ModelAdmin):
     list_filter = ("created_at", "due_date")
     search_fields = ("customer_name", "customer_email", "user__username")
     readonly_fields = ("created_at",)
+
+
+@admin.register(Product)
+class ProductAdmin(admin.ModelAdmin):
+    list_display = ("name", "category", "price", "stock", "gst_rate", "user")
+    list_filter = ("category", "gst_rate")
+    search_fields = ("name", "category", "sku", "user__username")

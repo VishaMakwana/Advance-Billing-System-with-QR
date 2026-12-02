@@ -4,7 +4,51 @@ from django.contrib.auth.models import User
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 
-from .models import Customer, Invoice
+from .models import Customer, Invoice, Product
+
+
+class ProductForm(forms.ModelForm):
+    class Meta:
+        model = Product
+        fields = ["name", "category", "sku", "description", "price", "stock", "gst_rate"]
+        labels = {
+            "sku": "SKU (optional)",
+            "gst_rate": "GST rate (%)",
+        }
+        help_texts = {
+            "price": "Enter a selling price greater than zero.",
+            "stock": "Use 0 for an item that is currently out of stock.",
+            "gst_rate": "Enter a percentage from 0 to 100.",
+        }
+        widgets = {
+            "name": forms.TextInput(
+                attrs={"class": "form-control", "placeholder": "e.g. Organic Green Tea"}
+            ),
+            "category": forms.TextInput(
+                attrs={"class": "form-control", "placeholder": "e.g. Beverages"}
+            ),
+            "sku": forms.TextInput(
+                attrs={"class": "form-control", "placeholder": "e.g. TEA-001"}
+            ),
+            "description": forms.Textarea(
+                attrs={"class": "form-control", "placeholder": "Product details (optional)", "rows": 4}
+            ),
+            "price": forms.NumberInput(
+                attrs={"class": "form-control", "min": "0.01", "step": "0.01", "placeholder": "0.00"}
+            ),
+            "stock": forms.NumberInput(
+                attrs={"class": "form-control", "min": "0", "step": "1", "placeholder": "0"}
+            ),
+            "gst_rate": forms.NumberInput(
+                attrs={
+                    "class": "form-control",
+                    "min": "0",
+                    "max": "100",
+                    "step": "0.01",
+                    "placeholder": "e.g. 5.00",
+                }
+            ),
+        }
 
 
 class CustomerForm(forms.ModelForm):

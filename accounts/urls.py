@@ -29,4 +29,6 @@ urlpatterns = [
     path("customers/new/", views.customer_create, name="customer_create"),
     path("invoices/", views.invoice_list, name="invoices"),
     path("invoices/new/", views.invoice_create, name="invoice_create"),
+    path("products/", views.product_list, name="products"),
+    path("products/new/", views.product_create, name="product_create"),
 ]

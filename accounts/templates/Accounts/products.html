@@ -1,0 +1,117 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Products | Billwise</title>
+    <link href="{% static 'accounts/css/bootstrap.min.css' %}" rel="stylesheet">
+    <link href="{% static 'accounts/css/products.css' %}" rel="stylesheet">
+</head>
+<body>
+<main class="container py-4 py-lg-5">
+    <header class="topbar d-flex justify-content-between align-items-center px-3 px-md-4 py-3 mb-4">
+        <a href="{% url 'distributor_dashboard' %}" class="d-flex align-items-center gap-2 text-decoration-none text-dark">
+            <span class="brand-mark">B</span><span class="fw-bold">Billwise</span>
+        </a>
+        <nav class="d-flex flex-wrap gap-2">
+            <a class="btn btn-sm btn-light" href="{% url 'distributor_dashboard' %}">Dashboard</a>
+            <a class="btn btn-sm btn-light" href="{% url 'invoices' %}">Invoices</a>
+            <a class="btn btn-sm btn-outline-secondary" href="{% url 'logout' %}">Sign out</a>
+        </nav>
+    </header>
+
+    <div class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-4">
+        <div>
+            <div class="small text-uppercase text-success fw-semibold">Inventory</div>
+            <h1 class="h2 fw-bold mb-1">Products</h1>
+            <p class="text-secondary mb-0">Search and review the products in your catalog.</p>
+        </div>
+        <a class="btn btn-success px-4" href="{% url 'product_create' %}">Add product</a>
+    </div>
+
+    {% for message in messages %}
+        <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags }}{% endif %}" role="alert">{{ message }}</div>
+    {% endfor %}
+
+    <section class="product-card p-3 p-md-4">
+        <form method="get" role="search" class="d-flex flex-wrap gap-2 mb-4">
+            <label class="visually-hidden" for="product-search">Search products</label>
+            <input id="product-search" class="form-control search-input flex-grow-1" type="search" name="q"
+                   value="{{ query }}" placeholder="Search name, category, SKU, or description">
+            <button class="btn btn-success px-4" type="submit">Search</button>
+            {% if query %}<a class="btn btn-light px-3 d-flex align-items-center" href="{% url 'products' %}">Clear</a>{% endif %}
+        </form>
+
+        {% if products %}
+            <p class="results-count text-secondary small mb-3">
+                Showing {{ page_obj.start_index }}–{{ page_obj.end_index }} of {{ page_obj.paginator.count }} product{{ page_obj.paginator.count|pluralize }}
+            </p>
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th scope="col">Product</th>
+                            <th scope="col">SKU</th>
+                            <th scope="col">Category</th>
+                            <th scope="col">Price</th>
+                            <th scope="col">Stock</th>
+                            <th scope="col">GST</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for product in products %}
+                            <tr>
+                                <td>
+                                    <div class="product-name">{{ product.name }}</div>
+                                    {% if product.description %}<div class="product-description">{{ product.description|truncatechars:90 }}</div>{% endif %}
+                                </td>
+                                <td class="text-nowrap">{{ product.sku|default:"-" }}</td>
+                                <td>{{ product.category }}</td>
+                                <td class="text-nowrap">{{ product.price|floatformat:2 }}</td>
+                                <td>{{ product.stock }}</td>
+                                <td class="text-nowrap">{{ product.gst_rate|floatformat:2 }}%</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+
+            {% if page_obj.has_other_pages %}
+                <nav class="mt-4" aria-label="Product list pages">
+                    <ul class="pagination justify-content-center flex-wrap mb-0">
+                        {% if page_obj.has_previous %}
+                            <li class="page-item"><a class="page-link" href="?q={{ query|urlencode }}&amp;page=1" aria-label="First page">&laquo;</a></li>
+                            <li class="page-item"><a class="page-link" href="?q={{ query|urlencode }}&amp;page={{ page_obj.previous_page_number }}">Previous</a></li>
+                        {% else %}
+                            <li class="page-item disabled"><span class="page-link" aria-hidden="true">&laquo;</span></li>
+                            <li class="page-item disabled"><span class="page-link">Previous</span></li>
+                        {% endif %}
+                        <li class="page-item active" aria-current="page"><span class="page-link">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span></li>
+                        {% if page_obj.has_next %}
+                            <li class="page-item"><a class="page-link" href="?q={{ query|urlencode }}&amp;page={{ page_obj.next_page_number }}">Next</a></li>
+                            <li class="page-item"><a class="page-link" href="?q={{ query|urlencode }}&amp;page={{ page_obj.paginator.num_pages }}" aria-label="Last page">&raquo;</a></li>
+                        {% else %}
+                            <li class="page-item disabled"><span class="page-link">Next</span></li>
+                            <li class="page-item disabled"><span class="page-link" aria-hidden="true">&raquo;</span></li>
+                        {% endif %}
+                    </ul>
+                </nav>
+            {% endif %}
+        {% elif query %}
+            <div class="text-center py-5">
+                <h2 class="h5 fw-bold">No products found</h2>
+                <p class="text-secondary mb-0">Try a different product name, category, SKU, or description.</p>
+            </div>
+        {% else %}
+            <div class="text-center py-5">
+                <h2 class="h5 fw-bold">No products yet</h2>
+                <p class="text-secondary">Add a product to start building your catalog.</p>
+                <a class="btn btn-success px-4" href="{% url 'product_create' %}">Add your first product</a>
+            </div>
+        {% endif %}
+    </section>
+</main>
+<script src="{% static 'accounts/js/bootstrap.bundle.min.js' %}"></script>
+</body>
+</html>
