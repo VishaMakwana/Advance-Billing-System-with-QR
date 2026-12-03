@@ -9,7 +9,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from .forms import RegisterForm
-from .models import Customer, Invoice, PasswordResetOTP, Product, Profile
+from .models import Customer, Invoice, InvoiceItem, PasswordResetOTP, Product, Profile
 
 
 class RegisterFormTests(TestCase):
@@ -485,6 +485,63 @@ class ProductModelTests(TestCase):
         self.assertEqual(saved_product.gst_rate, Decimal("5.00"))
 
 
+class InvoiceItemModelTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="invoice-item-owner")
+        self.customer = Customer.objects.create(
+            user=self.user,
+            name="Northwind Store",
+            email="billing@northwind.example",
+        )
+        self.product = Product.objects.create(
+            user=self.user,
+            name="Organic Green Tea",
+            category="Beverages",
+            price="12.50",
+            stock=24,
+            gst_rate="5.00",
+        )
+        self.invoice = Invoice.objects.create(
+            user=self.user,
+            customer=self.customer,
+            customer_name=self.customer.name,
+            customer_email=self.customer.email,
+            description="Monthly supplies",
+            amount="25.00",
+        )
+        self.item = InvoiceItem.objects.create(
+            invoice=self.invoice,
+            product=self.product,
+            product_name=self.product.name,
+            quantity=2,
+            unit_price="12.50",
+            gst_rate="5.00",
+        )
+
+    def test_invoice_and_item_foreign_keys_link_existing_records(self):
+        self.assertEqual(self.invoice.customer, self.customer)
+        self.assertEqual(self.customer.invoices.get(), self.invoice)
+        self.assertEqual(self.item.invoice, self.invoice)
+        self.assertEqual(self.item.product, self.product)
+        self.assertEqual(self.invoice.items.get(), self.item)
+        self.assertEqual(self.product.invoice_items.get(), self.item)
+
+        self.invoice.delete()
+        self.assertFalse(InvoiceItem.objects.filter(pk=self.item.pk).exists())
+
+    def test_deleting_customer_or_product_preserves_invoice_item_snapshots(self):
+        self.customer.delete()
+        self.product.delete()
+
+        self.invoice.refresh_from_db()
+        self.item.refresh_from_db()
+        self.assertIsNone(self.invoice.customer)
+        self.assertIsNone(self.item.product)
+        self.assertEqual(self.item.product_name, "Organic Green Tea")
+        self.assertEqual(self.item.unit_price, Decimal("12.50"))
+        self.assertEqual(self.item.gst_rate, Decimal("5.00"))
+
+
 class CustomerCreateViewTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="customer-distributor")
@@ -620,6 +677,10 @@ class ProductListViewTests(TestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(list(response.context["products"]), [matching_product])
                 self.assertContains(response, "Products")
+                self.assertContains(
+                    response,
+                    reverse("product_edit", args=[matching_product.pk]),
+                )
                 self.assertNotContains(response, "Other Tea")
 
     def test_product_list_paginates_and_keeps_search_query_in_navigation(self):
@@ -649,6 +710,139 @@ class ProductListViewTests(TestCase):
         response = self.client.get(reverse("products"))
 
         self.assertRedirects(response, reverse("customer_dashboard"))
+
+
+class ProductEditViewTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="product-edit-distributor")
+        self.product = Product.objects.create(
+            user=self.user,
+            name="Organic Green Tea",
+            category="Beverages",
+            sku="TEA-001",
+            description="Loose-leaf green tea",
+            price="12.50",
+            stock=24,
+            gst_rate="5.00",
+        )
+        self.url = reverse("product_edit", args=[self.product.pk])
+        self.client.force_login(self.user)
+
+    def test_edit_page_prefills_and_updates_product_details(self):
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Edit product")
+        self.assertContains(response, 'value="Organic Green Tea"')
+        self.assertContains(response, 'value="TEA-001"')
+        self.assertContains(response, 'value="12.50"')
+        self.assertContains(response, "Loose-leaf green tea")
+
+        response = self.client.post(
+            self.url,
+            {
+                "name": "Jasmine Green Tea",
+                "category": "Tea",
+                "sku": "TEA-002",
+                "description": "Fragrant green tea",
+                "price": "14.00",
+                "stock": "18",
+                "gst_rate": "5.00",
+            },
+            follow=True,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.redirect_chain, [(reverse("products"), 302)])
+        self.assertContains(response, "Product updated successfully.")
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.name, "Jasmine Green Tea")
+        self.assertEqual(self.product.category, "Tea")
+        self.assertEqual(self.product.sku, "TEA-002")
+        self.assertEqual(self.product.description, "Fragrant green tea")
+        self.assertEqual(self.product.price, Decimal("14.00"))
+        self.assertEqual(self.product.stock, 18)
+
+    def test_distributor_cannot_view_or_update_another_users_product(self):
+        other_user = User.objects.create_user(username="different-product-owner")
+        other_product = Product.objects.create(
+            user=other_user,
+            name="Private Tea",
+            category="Beverages",
+            price="8.00",
+            stock=2,
+            gst_rate="5.00",
+        )
+        url = reverse("product_edit", args=[other_product.pk])
+
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 404)
+
+        response = self.client.post(
+            url,
+            {
+                "name": "Changed Name",
+                "category": "Changed",
+                "price": "1.00",
+                "stock": "0",
+                "gst_rate": "0.00",
+            },
+        )
+        self.assertEqual(response.status_code, 404)
+        other_product.refresh_from_db()
+        self.assertEqual(other_product.name, "Private Tea")
+
+
+class ProductDeleteViewTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="product-delete-distributor")
+        self.product = Product.objects.create(
+            user=self.user,
+            name="Organic Green Tea",
+            category="Beverages",
+            price="12.50",
+            stock=24,
+            gst_rate="5.00",
+        )
+        self.url = reverse("product_delete", args=[self.product.pk])
+        self.client.force_login(self.user)
+
+    def test_product_list_confirms_before_posting_and_delete_removes_product(self):
+        response = self.client.get(reverse("products"))
+
+        self.assertContains(
+            response,
+            "return confirm('Delete this product? This action cannot be undone.');",
+        )
+        self.assertContains(response, 'name="csrfmiddlewaretoken"')
+
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 405)
+        self.assertTrue(Product.objects.filter(pk=self.product.pk).exists())
+
+        response = self.client.post(self.url, follow=True)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.redirect_chain, [(reverse("products"), 302)])
+        self.assertContains(response, "Product deleted successfully.")
+        self.assertFalse(Product.objects.filter(pk=self.product.pk).exists())
+
+    def test_distributor_cannot_delete_another_users_product(self):
+        other_user = User.objects.create_user(username="different-delete-product-owner")
+        other_product = Product.objects.create(
+            user=other_user,
+            name="Private Tea",
+            category="Beverages",
+            price="8.00",
+            stock=2,
+            gst_rate="5.00",
+        )
+        url = reverse("product_delete", args=[other_product.pk])
+
+        response = self.client.post(url)
+
+        self.assertEqual(response.status_code, 404)
+        self.assertTrue(Product.objects.filter(pk=other_product.pk).exists())
 
 
 class CustomerListViewTests(TestCase):

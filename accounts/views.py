@@ -525,6 +525,40 @@ def product_create(request):
 
 
 @login_required
+def product_edit(request, product_id):
+    if _is_admin(request.user):
+        return redirect("admin_dashboard")
+    if _is_customer(request.user):
+        return redirect("customer_dashboard")
+
+    product = get_object_or_404(Product, pk=product_id, user=request.user)
+    form = ProductForm(request.POST or None, instance=product)
+    if request.method == "POST" and form.is_valid():
+        form.save()
+        messages.success(request, "Product updated successfully.")
+        return redirect("products")
+    return render(
+        request,
+        "Accounts/product_form.html",
+        {"form": form, "is_edit": True},
+    )
+
+
+@login_required
+@require_POST
+def product_delete(request, product_id):
+    if _is_admin(request.user):
+        return redirect("admin_dashboard")
+    if _is_customer(request.user):
+        return redirect("customer_dashboard")
+
+    product = get_object_or_404(Product, pk=product_id, user=request.user)
+    product.delete()
+    messages.success(request, "Product deleted successfully.")
+    return redirect("products")
+
+
+@login_required
 def product_list(request):
     if _is_admin(request.user):
         return redirect("admin_dashboard")

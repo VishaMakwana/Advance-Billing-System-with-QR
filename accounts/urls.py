@@ -30,5 +30,7 @@ urlpatterns = [
     path("invoices/", views.invoice_list, name="invoices"),
     path("invoices/new/", views.invoice_create, name="invoice_create"),
     path("products/", views.product_list, name="products"),
+    path("products/<int:product_id>/edit/", views.product_edit, name="product_edit"),
+    path("products/<int:product_id>/delete/", views.product_delete, name="product_delete"),
     path("products/new/", views.product_create, name="product_create"),
 ]

@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Add product | Billwise</title>
+    <title>{% if is_edit %}Edit product{% else %}Add product{% endif %} | Billwise</title>
     <link href="{% static 'accounts/css/bootstrap.min.css' %}" rel="stylesheet">
     <link href="{% static 'accounts/css/forms.css' %}" rel="stylesheet">
 </head>
@@ -26,8 +26,8 @@
         <div class="col-lg-8">
             <section class="form-card p-4 p-md-5">
                 <div class="small text-uppercase text-success fw-semibold">Product catalog</div>
-                <h1 class="h2 fw-bold mt-2">Add a product</h1>
-                <p class="text-secondary mb-4">Add an item to your catalog with its selling price, available stock, and GST rate.</p>
+                <h1 class="h2 fw-bold mt-2">{% if is_edit %}Edit product{% else %}Add a product{% endif %}</h1>
+                <p class="text-secondary mb-4">{% if is_edit %}Update the product details, selling price, available stock, or GST rate.{% else %}Add an item to your catalog with its selling price, available stock, and GST rate.{% endif %}</p>
 
                 {% for message in messages %}
                     <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags }}{% endif %}" role="alert">{{ message }}</div>
@@ -46,8 +46,8 @@
                             </div>
                         {% endfor %}
                         <div class="col-12 d-flex flex-wrap gap-2 mt-4">
-                            <button class="btn btn-success px-4" type="submit">Save product</button>
-                            <a class="btn btn-light px-4" href="{% url 'distributor_dashboard' %}">Cancel</a>
+                            <button class="btn btn-success px-4" type="submit">{% if is_edit %}Save changes{% else %}Save product{% endif %}</button>
+                            <a class="btn btn-light px-4" href="{% if is_edit %}{% url 'products' %}{% else %}{% url 'distributor_dashboard' %}{% endif %}">Cancel</a>
                         </div>
                     </div>
                 </form>
