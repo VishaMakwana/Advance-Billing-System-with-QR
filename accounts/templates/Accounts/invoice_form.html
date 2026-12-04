@@ -28,9 +28,11 @@
                     <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags }}{% endif %}">{{ message }}</div>
                 {% endfor %}
                 {% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors }}</div>{% endif %}
+                {% if item_formset.non_form_errors %}<div class="alert alert-danger">{{ item_formset.non_form_errors }}</div>{% endif %}
 
                 <form method="post">
                     {% csrf_token %}
+                    {{ item_formset.management_form }}
                     <div class="row g-3">
                         {% for field in form %}
                             <div class="{% if field.name == 'description' %}col-12{% else %}col-md-6{% endif %}">
@@ -40,6 +42,26 @@
                                 {{ field.errors }}
                             </div>
                         {% endfor %}
+                        <div class="col-12">
+                            <div class="d-flex justify-content-between align-items-center mb-3">
+                                <h2 class="h5 fw-bold mb-0">Invoice items</h2>
+                                <button class="btn btn-outline-success btn-sm" type="button" id="add-invoice-item">Add product</button>
+                            </div>
+                            <div id="invoice-items">
+                                {% for item_form in item_formset.forms %}
+                                    {% include "Accounts/invoice_item_row.html" with item_form=item_form only %}
+                                {% endfor %}
+                            </div>
+                            <template id="empty-invoice-item">
+                                {% include "Accounts/invoice_item_row.html" with item_form=item_formset.empty_form only %}
+                            </template>
+                        </div>
+                        <div class="col-12">
+                            <div class="d-flex justify-content-between align-items-center border rounded p-3">
+                                <span class="fw-semibold">Invoice total (after discounts and GST)</span>
+                                <output id="invoice-total" class="h5 mb-0" aria-live="polite">0.00</output>
+                            </div>
+                        </div>
                         <div class="col-12 d-flex gap-2 mt-4">
                             <button class="btn btn-success px-4" type="submit">Save invoice</button>
                             <a class="btn btn-light px-4" href="{% url 'invoices' %}">Cancel</a>
@@ -50,6 +72,8 @@
         </div>
     </div>
 </main>
+{{ product_data|json_script:"invoice-product-data" }}
 <script src="{% static 'accounts/js/bootstrap.bundle.min.js' %}"></script>
+<script src="{% static 'accounts/js/invoice_form.js' %}" defer></script>
 </body>
 </html>

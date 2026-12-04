@@ -1,8 +1,11 @@
+from decimal import Decimal, ROUND_HALF_UP
+
 from django import forms
 from django.contrib.auth.forms import SetPasswordForm
 from django.contrib.auth.models import User
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
+from django.forms.formsets import BaseFormSet, formset_factory
 
 from .models import Customer, Invoice, Product
 
@@ -157,7 +160,19 @@ class RegisterForm(forms.ModelForm):
         return cleaned_data
 
 
+def calculate_invoice_item_total(price, quantity, gst_rate, discount_rate):
+    discounted_subtotal = price * quantity * (Decimal("100") - discount_rate) / Decimal("100")
+    total = discounted_subtotal * (Decimal("1") + gst_rate / Decimal("100"))
+    return total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
 class InvoiceForm(forms.ModelForm):
+    customer = forms.ModelChoiceField(
+        queryset=Customer.objects.none(),
+        empty_label="Select a customer",
+        widget=forms.Select(attrs={"class": "form-select"}),
+        help_text="Choose a customer from your customer list.",
+    )
     description = forms.CharField(
         max_length=500,
         widget=forms.Textarea(
@@ -165,21 +180,105 @@ class InvoiceForm(forms.ModelForm):
         ),
     )
 
+    def __init__(self, *args, user, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["customer"].queryset = Customer.objects.filter(user=user)
+        self.fields["product"].queryset = Product.objects.filter(user=user)
+
     class Meta:
         model = Invoice
-        fields = ["customer_name", "customer_email", "description", "amount", "due_date"]
+        fields = ["customer", "description", "due_date"]
         widgets = {
-            "customer_name": forms.TextInput(
-                attrs={"class": "form-control", "placeholder": "Customer or business name"}
-            ),
-            "customer_email": forms.EmailInput(
-                attrs={"class": "form-control", "placeholder": "Optional customer email"}
-            ),
-            "amount": forms.NumberInput(
-                attrs={"class": "form-control", "placeholder": "0.00", "min": "0.01", "step": "0.01"}
-            ),
             "due_date": forms.DateInput(attrs={"class": "form-control", "type": "date"}),
         }
+
+    def __init__(self, *args, user, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["customer"].queryset = Customer.objects.filter(user=user)
+
+
+class InvoiceItemForm(forms.Form):
+    product = forms.ModelChoiceField(
+        queryset=Product.objects.none(),
+        empty_label="Select a product",
+        widget=forms.Select(attrs={"class": "form-select"}),
+    )
+    quantity = forms.IntegerField(
+        min_value=1,
+        initial=1,
+        widget=forms.NumberInput(attrs={"class": "form-control", "min": "1", "step": "1"}),
+    )
+    discount_rate = forms.DecimalField(
+        label="Discount (%)",
+        min_value=Decimal("0.00"),
+        max_value=Decimal("100.00"),
+        initial=Decimal("0.00"),
+        help_text="Applied to the item price before GST.",
+        widget=forms.NumberInput(
+            attrs={
+                "class": "form-control",
+                "min": "0",
+                "max": "100",
+                "step": "0.01",
+            }
+        ),
+    )
+
+    def __init__(self, *args, user, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["product"].queryset = Product.objects.filter(user=user)
+
+    def clean(self):
+        cleaned_data = super().clean()
+        product = cleaned_data.get("product")
+        quantity = cleaned_data.get("quantity")
+        discount_rate = cleaned_data.get("discount_rate")
+        if product and quantity and discount_rate is not None:
+            cleaned_data["amount"] = calculate_invoice_item_total(
+                product.price,
+                quantity,
+                product.gst_rate,
+                discount_rate,
+            )
+        return cleaned_data
+
+
+class InvoiceItemFormSetBase(BaseFormSet):
+    def __init__(self, *args, user, **kwargs):
+        self.user = user
+        super().__init__(*args, **kwargs)
+
+    def get_form_kwargs(self, index):
+        kwargs = super().get_form_kwargs(index)
+        kwargs["user"] = self.user
+        return kwargs
+
+    def clean(self):
+        super().clean()
+        total = Decimal("0.00")
+        item_count = 0
+        for form in self.forms:
+            if self.can_delete and self._should_delete_form(form):
+                continue
+            if form.errors:
+                return
+            if form.cleaned_data.get("product"):
+                item_count += 1
+                total += form.cleaned_data["amount"]
+        if item_count == 0:
+            raise ValidationError("Add at least one product to the invoice.")
+        if total <= 0:
+            raise ValidationError("The invoice total must be greater than zero.")
+        if total > Decimal("99999999.99"):
+            raise ValidationError("The invoice total exceeds the allowed amount.")
+
+
+InvoiceItemFormSet = formset_factory(
+    InvoiceItemForm,
+    formset=InvoiceItemFormSetBase,
+    extra=1,
+    can_delete=True,
+)
 
 
 class PasswordResetRequestForm(forms.Form):

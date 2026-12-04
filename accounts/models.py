@@ -137,6 +137,15 @@ class InvoiceItem(models.Model):
             MaxValueValidator(Decimal("100.00")),
         ],
     )
+    discount_rate = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        validators=[
+            MinValueValidator(Decimal("0.00")),
+            MaxValueValidator(Decimal("100.00")),
+        ],
+    )
 
     def __str__(self):
         return f"{self.quantity} x {self.product_name}"

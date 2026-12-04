@@ -1,6 +1,7 @@
 import secrets
 import time
 from datetime import timedelta
+from decimal import Decimal
 from uuid import UUID
 
 from django.contrib import messages
@@ -20,13 +21,14 @@ from django.views.decorators.http import require_POST
 from .forms import (
     CustomerForm,
     InvoiceForm,
+    InvoiceItemFormSet,
     PasswordResetOTPForm,
     PasswordResetRequestForm,
     ProfileForm,
     ProductForm,
     RegisterForm,
 )
-from .models import Customer, Invoice, PasswordResetOTP, Product, Profile
+from .models import Customer, Invoice, InvoiceItem, PasswordResetOTP, Product, Profile
 
 PASSWORD_RESET_OTP_SESSION_KEY = "password_reset_otp"
 PASSWORD_RESET_USER_SESSION_KEY = "password_reset_user_id"
@@ -497,14 +499,60 @@ def invoice_create(request):
         return redirect("admin_dashboard")
     if _is_customer(request.user):
         return redirect("customer_dashboard")
-    form = InvoiceForm(request.POST or None)
-    if request.method == "POST" and form.is_valid():
-        invoice = form.save(commit=False)
-        invoice.user = request.user
-        invoice.save()
+    form = InvoiceForm(request.POST or None, user=request.user)
+    item_formset = InvoiceItemFormSet(
+        request.POST or None,
+        user=request.user,
+        prefix="items",
+    )
+    if request.method == "POST" and form.is_valid() and item_formset.is_valid():
+        items = [
+            item
+            for item in item_formset.cleaned_data
+            if item and not item.get("DELETE")
+        ]
+        invoice_amount = sum(
+            (item["amount"] for item in items),
+            Decimal("0.00"),
+        )
+        with transaction.atomic():
+            invoice = form.save(commit=False)
+            invoice.user = request.user
+            customer = form.cleaned_data["customer"]
+            invoice.customer = customer
+            invoice.customer_name = customer.name
+            invoice.customer_email = customer.email
+            invoice.amount = invoice_amount
+            invoice.save()
+            for item in items:
+                product = item["product"]
+                InvoiceItem.objects.create(
+                    invoice=invoice,
+                    product=product,
+                    product_name=product.name,
+                    quantity=item["quantity"],
+                    unit_price=product.price,
+                    gst_rate=product.gst_rate,
+                    discount_rate=item["discount_rate"],
+                )
         messages.success(request, f"Invoice #{invoice.pk} created successfully.")
         return redirect("invoices")
-    return render(request, "Accounts/invoice_form.html", {"form": form})
+    product_data = {
+        str(product.pk): {
+            "price": str(product.price),
+            "gst_rate": str(product.gst_rate),
+        }
+        for product in Product.objects.filter(user=request.user)
+    }
+    return render(
+        request,
+        "Accounts/invoice_form.html",
+        {
+            "form": form,
+            "item_formset": item_formset,
+            "product_data": product_data,
+        },
+    )
 
 
 @login_required

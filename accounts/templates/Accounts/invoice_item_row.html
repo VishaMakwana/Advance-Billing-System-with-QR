@@ -1,0 +1,25 @@
+<div class="invoice-item-row border rounded p-3 mb-3" data-invoice-item>
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <h3 class="h6 fw-semibold mb-0">Product</h3>
+        <button class="btn btn-outline-danger btn-sm" type="button" data-remove-item>Remove</button>
+    </div>
+    <div class="row g-3">
+        {% for field in item_form %}
+            {% if field.name != "DELETE" %}
+                <div class="col-md-4">
+                    <label class="form-label fw-semibold" for="{{ field.id_for_label }}">{{ field.label }}</label>
+                    {{ field }}
+                    {% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}
+                    {{ field.errors }}
+                </div>
+            {% endif %}
+        {% endfor %}
+        <div class="visually-hidden">{{ item_form.DELETE }}</div>
+        <div class="col-12">
+            <div class="small text-secondary">
+                Item total (after discount and GST):
+                <output data-item-total aria-live="polite">—</output>
+            </div>
+        </div>
+    </div>
+</div>

@@ -384,44 +384,206 @@ class DistributorAndInvoiceTests(TestCase):
         self.assertContains(response, "My profile")
 
     def test_invoice_is_saved_for_current_distributor_and_has_qr_payload(self):
+        customer = Customer.objects.create(
+            user=self.user,
+            name="Northwind Store",
+            email="billing@northwind.example",
+        )
+        product = Product.objects.create(
+            user=self.user,
+            name="Organic Green Tea",
+            category="Beverages",
+            price="12.50",
+            stock=24,
+            gst_rate="5.00",
+        )
+        second_product = Product.objects.create(
+            user=self.user,
+            name="Compostable Cups",
+            category="Supplies",
+            price="3.00",
+            stock=50,
+            gst_rate="18.00",
+        )
         self.client.force_login(self.user)
 
         response = self.client.post(
             reverse("invoice_create"),
             {
-                "customer_name": "Northwind Store",
-                "customer_email": "billing@northwind.example",
+                "customer": customer.pk,
                 "description": "Monthly supplies",
-                "amount": "125.50",
                 "due_date": "2026-12-15",
+                "items-TOTAL_FORMS": "2",
+                "items-INITIAL_FORMS": "0",
+                "items-MIN_NUM_FORMS": "0",
+                "items-MAX_NUM_FORMS": "1000",
+                "items-0-product": product.pk,
+                "items-0-quantity": 2,
+                "items-0-discount_rate": "10.00",
+                "items-1-product": second_product.pk,
+                "items-1-quantity": 1,
+                "items-1-discount_rate": "0.00",
             },
         )
 
         self.assertRedirects(response, reverse("invoices"))
         invoice = Invoice.objects.get(user=self.user)
+        self.assertEqual(invoice.customer, customer)
+        self.assertEqual(invoice.customer_name, "Northwind Store")
+        self.assertEqual(invoice.customer_email, "billing@northwind.example")
+        self.assertEqual(invoice.amount, Decimal("27.17"))
+        items = list(invoice.items.order_by("pk"))
+        self.assertEqual(len(items), 2)
+        self.assertEqual(items[0].product, product)
+        self.assertEqual(items[0].quantity, 2)
+        self.assertEqual(items[0].unit_price, Decimal("12.50"))
+        self.assertEqual(items[0].gst_rate, Decimal("5.00"))
+        self.assertEqual(items[0].discount_rate, Decimal("10.00"))
+        self.assertEqual(items[1].product, second_product)
+        self.assertEqual(items[1].quantity, 1)
+        self.assertEqual(items[1].unit_price, Decimal("3.00"))
+        self.assertEqual(items[1].gst_rate, Decimal("18.00"))
+        self.assertEqual(items[1].discount_rate, Decimal("0.00"))
         self.assertIn("Northwind Store", invoice.qr_payload)
-        self.assertIn("125.50", invoice.qr_payload)
+        self.assertIn("27.17", invoice.qr_payload)
         self.assertContains(self.client.get(reverse("invoices")), "Northwind Store")
 
-    def test_invoice_form_rejects_invalid_email_and_nonpositive_amount(self):
+    def test_invoice_form_only_offers_current_distributors_records(self):
+        customer = Customer.objects.create(user=self.user, name="Own Customer")
+        product = Product.objects.create(
+            user=self.user,
+            name="Own Product",
+            category="Other",
+            price="10.00",
+            gst_rate="0.00",
+        )
+        other_user = User.objects.create_user(username="another-invoice-owner")
+        other_customer = Customer.objects.create(user=other_user, name="Private Customer")
+        other_product = Product.objects.create(
+            user=other_user,
+            name="Private Product",
+            category="Other",
+            price="10.00",
+            gst_rate="0.00",
+        )
+        self.client.force_login(self.user)
+
+        response = self.client.get(reverse("invoice_create"))
+
+        self.assertEqual(response.status_code, 200)
+        form = response.context["form"]
+        item_formset = response.context["item_formset"]
+        self.assertQuerySetEqual(form.fields["customer"].queryset, [customer])
+        self.assertQuerySetEqual(item_formset.forms[0].fields["product"].queryset, [product])
+        self.assertNotContains(response, other_customer.name)
+        self.assertNotContains(response, other_product.name)
+        self.assertContains(response, "accounts/js/invoice_form.js")
+        self.assertContains(response, 'id="add-invoice-item"')
+        self.assertContains(response, 'id="empty-invoice-item"')
+        self.assertContains(response, 'id="id_items-TOTAL_FORMS"')
+        self.assertContains(response, '"price": "10.00"')
+        self.assertNotContains(response, "This field is required.")
+
+    def test_invoice_form_rejects_another_distributors_customer_and_product(self):
+        other_user = User.objects.create_user(username="private-invoice-owner")
+        other_customer = Customer.objects.create(user=other_user, name="Private Customer")
+        other_product = Product.objects.create(
+            user=other_user,
+            name="Private Product",
+            category="Other",
+            price="10.00",
+            gst_rate="0.00",
+        )
         self.client.force_login(self.user)
 
         response = self.client.post(
             reverse("invoice_create"),
             {
-                "customer_name": "Northwind Store",
-                "customer_email": "invalid-email",
+                "customer": other_customer.pk,
                 "description": "Monthly supplies",
-                "amount": "0",
                 "due_date": "",
+                "items-TOTAL_FORMS": "1",
+                "items-INITIAL_FORMS": "0",
+                "items-MIN_NUM_FORMS": "0",
+                "items-MAX_NUM_FORMS": "1000",
+                "items-0-product": other_product.pk,
+                "items-0-quantity": 0,
+                "items-0-discount_rate": "101",
             },
         )
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Enter a valid email address.")
-        self.assertIn("customer_email", response.context["form"].errors)
-        self.assertIn("amount", response.context["form"].errors)
+        self.assertIn("customer", response.context["form"].errors)
+        item_form_errors = response.context["item_formset"].forms[0].errors
+        self.assertIn("product", item_form_errors)
+        self.assertIn("quantity", item_form_errors)
+        self.assertIn("discount_rate", item_form_errors)
         self.assertEqual(Invoice.objects.count(), 0)
+
+    def test_invoice_form_requires_at_least_one_item(self):
+        customer = Customer.objects.create(user=self.user, name="Northwind Store")
+        self.client.force_login(self.user)
+
+        response = self.client.post(
+            reverse("invoice_create"),
+            {
+                "customer": customer.pk,
+                "description": "Empty invoice",
+                "due_date": "",
+                "items-TOTAL_FORMS": "0",
+                "items-INITIAL_FORMS": "0",
+                "items-MIN_NUM_FORMS": "0",
+                "items-MAX_NUM_FORMS": "1000",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context["item_formset"].non_form_errors())
+        self.assertEqual(Invoice.objects.count(), 0)
+
+    def test_removed_item_is_not_saved_or_included_in_invoice_total(self):
+        customer = Customer.objects.create(user=self.user, name="Northwind Store")
+        product = Product.objects.create(
+            user=self.user,
+            name="Organic Green Tea",
+            category="Beverages",
+            price="12.50",
+            gst_rate="5.00",
+        )
+        removed_product = Product.objects.create(
+            user=self.user,
+            name="Compostable Cups",
+            category="Supplies",
+            price="3.00",
+            gst_rate="18.00",
+        )
+        self.client.force_login(self.user)
+
+        response = self.client.post(
+            reverse("invoice_create"),
+            {
+                "customer": customer.pk,
+                "description": "Selected items only",
+                "due_date": "",
+                "items-TOTAL_FORMS": "2",
+                "items-INITIAL_FORMS": "0",
+                "items-MIN_NUM_FORMS": "0",
+                "items-MAX_NUM_FORMS": "1000",
+                "items-0-product": product.pk,
+                "items-0-quantity": 1,
+                "items-0-discount_rate": "0",
+                "items-1-product": removed_product.pk,
+                "items-1-quantity": 1,
+                "items-1-discount_rate": "0",
+                "items-1-DELETE": "on",
+            },
+        )
+
+        self.assertRedirects(response, reverse("invoices"))
+        invoice = Invoice.objects.get(user=self.user)
+        self.assertEqual(invoice.amount, Decimal("13.13"))
+        self.assertEqual(invoice.items.count(), 1)
+        self.assertEqual(invoice.items.get().product, product)
 
     def test_distributor_only_sees_their_own_invoices(self):
         other_user = User.objects.create_user(username="another", password="S9!ample-Long-Password")
